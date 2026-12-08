@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Supply Chain Network Optimizer</title>
+<meta name="claude:search" content="Live what-if dashboard for a supply chain network design problem. Slide the late-delivery cap, pick a disrupted facility and instantly see which facilities open, a flow diagram to markets, cost versus service trade-off chart and scenario table. Upload order data, edit assumptions, save models as JSON.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/javascript-lp-solver/0.4.24/solver.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#667;--card:#f5f7fa;--bd:#d5dbe3;--ac:#1f6fb2;--bad:#c0392b;--ok:#1e8449}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#15181c;--fg:#e8eaed;--mut:#9aa3ad;--card:#1e2328;--bd:#333b44;--ac:#5aa9e6;--bad:#ff7b6b;--ok:#58d68d}}
+:root[data-theme=dark]{--bg:#15181c;--fg:#e8eaed;--mut:#9aa3ad;--card:#1e2328;--bd:#333b44;--ac:#5aa9e6;--bad:#ff7b6b;--ok:#58d68d}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,Arial,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:16px}h1{font-size:21px;margin:0 0 2px}h2{font-size:15px;margin:0 0 8px}
+.sub,.note{color:var(--mut)}.note{font-size:12px}.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:12px}
+.sc{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{border:1px solid var(--bd);padding:4px 6px;text-align:right;white-space:nowrap}
+th{background:var(--bd)}td:first-child,th:first-child{text-align:left}
+input[type=number],select{background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:5px;padding:3px 5px;width:90px;font:inherit}
+input[type=range]{width:100%;accent-color:var(--ac)}select{width:auto}
+button{background:var(--ac);color:#fff;border:0;border-radius:6px;padding:6px 11px;font:inherit;cursor:pointer;margin:2px 4px 2px 0}
+button.s{background:transparent;color:var(--ac);border:1px solid var(--ac)}
+.ctl{display:grid;grid-template-columns:2fr 1fr;gap:16px}@media(max-width:700px){.ctl,.two{grid-template-columns:1fr!important}}
+.two{display:grid;grid-template-columns:1.4fr 1fr;gap:12px}.big{font-size:22px;font-weight:700}
+.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:12px}.k div{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:8px}
+.k span{color:var(--mut);font-size:12px;display:block}.k b{font-size:18px}.bad{color:var(--bad)}.ok{color:var(--ok)}
+.bar{display:flex;height:22px;border-radius:5px;overflow:hidden;margin:6px 0}.bar i{display:block}
+svg{width:100%;height:auto}.fo{fill:var(--ac)}.fc{fill:none;stroke:var(--mut);stroke-dasharray:4}.fl{stroke:var(--ac);opacity:.5;fill:none}
+.tx{fill:var(--fg);font-size:12px}.tw{fill:#fff;font-size:12px}.tm{fill:var(--mut);font-size:11px}.ax{stroke:var(--bd)}.ln{stroke:var(--ac);fill:none;stroke-width:2}.dl{stroke:var(--bad);stroke-dasharray:4}
+details{margin-bottom:12px}summary{cursor:pointer;font-weight:600;padding:6px 0}
+</style></head><body><main>
+<h1>Supply Chain Network Optimizer</h1>
+<div class="sub">Move the sliders and the optimal network re-solves instantly: which facilities to open, how to ship, and what it costs.</div><br>
+<div class="card ctl"><div><b>Service cap: max late fraction <span class="big" id="av"></span></b>
+<input id="alpha" type="range" min="0.30" max="0.70" step="0.01" value="0.45"><div class="note" id="minlate"></div>
+<div style="margin-top:6px">Presets: <button class="s" data-a=".45">45%</button><button class="s" data-a=".40">40%</button><button class="s" data-a=".20">Service 80%</button><button class="s" data-a=".10">Service 90%</button><button class="s" data-a=".05">Service 95%</button></div></div>
+<div><b>Disruption</b><br><select id="df"></select><br><span class="note">Capacity lost: <b id="dv"></b>%</span><input id="dl" type="range" min="10" max="100" step="10" value="50"></div></div>
+<div id="kpi" class="k"></div>
+<div class="two"><div class="card"><h2>Network flows</h2><div id="net"></div><div class="note">Line thickness = units shipped. Solid blue = open facility, dashed = closed.</div></div>
+<div class="card"><h2>Mode mix</h2><div id="mix"></div><h2 style="margin-top:12px">Cost vs service cap</h2><div id="swp"></div></div></div>
+<div class="card"><h2>Scenario comparison</h2><div class="sc" id="scen"></div></div>
+<details><summary>Allocation detail</summary><div class="card"><div class="sc" id="alloc"></div><button class="s" id="csv">Download CSV</button></div></details>
+<details><summary>Data, assumptions and saved models</summary><div class="card"><b>Fit data</b> <span class="note">Upload the order-level Excel file (columns Market, Shipping Mode, Total Quantity, Late Flag). Read in your browser only.</span><br>
+<input id="xl" type="file" accept=".xlsx,.xls"><div id="dst" class="note">Defaults come from Order_Level_Data.</div><br>
+<b>Inputs</b> (edit anything; results update)<div class="sc" id="in"></div><br>
+<button id="sv">Save model (JSON)</button><label class="note">Load model <input id="ld" type="file" accept=".json"></label><button class="s" id="reset">Reset</button><span class="note" id="mst"></span></div></details>
+<div class="note">Model: y(i) opens facility i; x(i,m,k) units from i to market m by mode k. Minimise fixed + (handling + mode base × distance) cost; demand met exactly; units ≤ capacity × y(i); expected late units ≤ cap × total demand. Solved in the browser with javascript-lp-solver. Benchmark: each market from its nearest facility on Standard Class, all facilities open.</div>
+</main>
+<script>
+const M=['Africa','Europe','LATAM','Pacific Asia','USCA'],K=['First Class','Same Day','Second Class','Standard Class'],COL=['#c0392b','#e67e22','#8e44ad','#1f6fb2'];
+const DEF={D:[24605,100650,107918,80323,54095],fac:[['USA',90000,700000,2],['Brazil',110000,550000,1.5],['Germany',130000,800000,2.2],['Singapore',100000,650000,1.6],['South Africa',50000,300000,1.2]],base:[16,24,11.2,8],
+dist:[[2.5,1.8,1.4,2.2,1],[2.2,2,1,2.5,1.5],[1.6,1,2,2,1.8],[1.8,2,2.6,1,2.4],[1,1.8,2.2,1.8,2.8]],
+late:[[1,.4709,.8044,.3982],[1,.4816,.8017,.3977],[1,.5080,.7943,.3934],[1,.4793,.8029,.4035],[1,.4564,.7986,.4002]]};
+const $=id=>document.getElementById(id),f0=n=>Math.round(n).toLocaleString('en-US'),$f=n=>'$'+f0(n),pc=n=>(100*n).toFixed(1)+'%';
+const inp=(id,v,s)=>`<input id="${id}" type="number" step="${s||'any'}" value="${v}">`,g=id=>parseFloat($(id).value)||0,setV=(id,v)=>{$(id).value=v};
+function render(){let h='<table><tr><th>Market</th><th>Demand</th>'+K.map(k=>`<th>Late: ${k}</th>`).join('')+'</tr>';
+M.forEach((m,j)=>{h+=`<tr><td>${m}</td><td>${inp('D'+j,DEF.D[j])}</td>`+K.map((k,q)=>`<td>${inp(`L${j}_${q}`,DEF.late[j][q],.001)}</td>`).join('')+'</tr>'});
+h+='</table><br><table><tr><th>Facility</th><th>Capacity</th><th>Fixed $</th><th>Handling $/u</th>'+M.map(m=>`<th>Dist→${m}</th>`).join('')+'</tr>';
+DEF.fac.forEach((f,i)=>{h+=`<tr><td>${f[0]}</td><td>${inp('C'+i,f[1])}</td><td>${inp('F'+i,f[2])}</td><td>${inp('H'+i,f[3])}</td>`+M.map((m,j)=>`<td>${inp(`X${i}_${j}`,DEF.dist[i][j],.1)}</td>`).join('')+'</tr>'});
+h+='</table><br><table><tr><th>Mode</th>'+K.map(k=>`<th>${k} base $/u</th>`).join('')+'</tr><tr><td>Base cost</td>'+K.map((k,q)=>`<td>${inp('B'+q,DEF.base[q])}</td>`).join('')+'</tr></table>';
+$('in').innerHTML=h;$('df').innerHTML='<option value="-1">None</option>'+DEF.fac.map((f,i)=>`<option value="${i}">${f[0]}</option>`).join('');$('alpha').value=.45;$('dl').value=50;$('df').value=-1}
+function state(){return{D:M.map((m,j)=>g('D'+j)),late:M.map((m,j)=>K.map((k,q)=>g(`L${j}_${q}`))),base:K.map((k,q)=>g('B'+q)),fac:DEF.fac.map((f,i)=>({n:f[0],cap:g('C'+i),fix:g('F'+i),h:g('H'+i),dist:M.map((m,j)=>g(`X${i}_${j}`))}))}}
+function solve(S,alpha,di,loss){const F=S.fac.map((f,i)=>({...f,cap:i==di?f.cap*(1-loss/100):f.cap})),T=S.D.reduce((a,b)=>a+b,0);
+const cons={late:{max:alpha*T}},vars={},ints={};M.forEach((m,j)=>cons['d'+j]={equal:S.D[j]});
+F.forEach((f,i)=>{cons['c'+i]={max:0};cons['u'+i]={max:1};vars['y'+i]={cost:f.fix,['c'+i]:-f.cap,['u'+i]:1};ints['y'+i]=1;
+M.forEach((m,j)=>K.forEach((k,q)=>{vars[`x${i}_${j}_${q}`]={cost:f.h+S.base[q]*f.dist[j],['d'+j]:1,['c'+i]:1,late:S.late[j][q]}}))});
+const r=Solver.Solve({optimize:'cost',opType:'min',constraints:cons,variables:vars,ints});if(!r.feasible)return{ok:false};
+const al=[],open=[];let fx=0,vc=0,lt=0;F.forEach((f,i)=>{if((r['y'+i]||0)>.5){fx+=f.fix;open.push(i)}M.forEach((m,j)=>K.forEach((k,q)=>{const u=r[`x${i}_${j}_${q}`]||0;if(u>.5){const c=f.h+S.base[q]*f.dist[j];al.push({i,f:f.n,j,m,q,k,u,c,l:S.late[j][q]});vc+=u*c;lt+=u*S.late[j][q]}}))});
+return{ok:true,open,al,fx,vc,tot:fx+vc,late:lt/T,cap:F.map(f=>f.cap)}}
+function bench(S){let fx=S.fac.reduce((a,f)=>a+f.fix,0),vc=0,lt=0,T=0;M.forEach((m,j)=>{let b=0;S.fac.forEach((f,i)=>{if(f.dist[j]<S.fac[b].dist[j])b=i});const f=S.fac[b];vc+=S.D[j]*(f.h+S.base[3]*f.dist[j]);lt+=S.D[j]*S.late[j][3];T+=S.D[j]});return{tot:fx+vc,late:lt/T}}
+function net(S,r){const T=S.D.reduce((a,b)=>a+b,0),Y=i=>30+i*58;let s='<svg viewBox="0 0 640 310">';
+if(r.ok){const w={};r.al.forEach(x=>{w[x.i+'_'+x.j]=(w[x.i+'_'+x.j]||0)+x.u});for(const k in w){const[i,j]=k.split('_');s+=`<path class="fl" style="stroke-width:${1+w[k]/T*34}" d="M150 ${Y(i)} C 300 ${Y(i)},350 ${Y(j)},490 ${Y(j)}"/>`}}
+S.fac.forEach((f,i)=>{const o=r.ok&&r.open.includes(i),u=o?r.al.filter(x=>x.i==i).reduce((a,x)=>a+x.u,0)/r.cap[i]:0;
+s+=`<rect class="${o?'fo':'fc'}" x="20" y="${Y(i)-18}" width="130" height="36" rx="6"/><text class="${o?'tw':'tm'}" x="28" y="${Y(i)-3}">${f.n}</text><text class="${o?'tw':'tm'}" x="28" y="${Y(i)+12}">${o?'open · '+pc(u)+' used':'closed'}</text>`});
+M.forEach((m,j)=>{s+=`<rect class="fc" style="stroke-dasharray:none" x="490" y="${Y(j)-18}" width="130" height="36" rx="6"/><text class="tx" x="498" y="${Y(j)-3}">${m}</text><text class="tm" x="498" y="${Y(j)+12}">${f0(S.D[j])} units</text>`});
+return s+'</svg>'}
+function sweep(S,a,di,loss,ml){const P=[];for(let n=0;n<=10;n++){const c=ml+.002+n*(Math.max(.62-ml,.05)/10),r=solve(S,c,di,loss);if(r.ok)P.push([c,r.tot])}
+if(P.length<2)return'<span class="note">Not enough feasible points.</span>';const xs=P.map(p=>p[0]),ys=P.map(p=>p[1]),x0=xs[0],x1=xs[xs.length-1];let y0=Math.min(...ys),y1=Math.max(...ys);const flat=(y1-y0)/y1<.005;if(flat){y0*=.97;y1*=1.03}
+const X=v=>40+(v-x0)/(x1-x0)*270,Y=v=>110-(v-y0)/(y1-y0)*95;
+return`<svg viewBox="0 0 330 140"><line class="ax" x1="40" y1="110" x2="310" y2="110"/><line class="ax" x1="40" y1="10" x2="40" y2="110"/><polyline class="ln" points="${P.map(p=>X(p[0])+','+Y(p[1])).join(' ')}"/>${a>=x0&&a<=x1?`<line class="dl" x1="${X(a)}" y1="10" x2="${X(a)}" y2="110"/>`:''}
+<text class="tm" x="40" y="126">${pc(x0)}</text><text class="tm" x="280" y="126">${pc(x1)}</text><text class="tm" x="4" y="22">${$f(y1)}</text><text class="tm" x="4" y="110">${$f(y0)}</text><text class="tm" x="95" y="138">max late fraction →</text></svg><div class="note">${flat?'Cost is flat: loosening the cap saves nothing because Standard Class is already cheapest and least late.':'Cost falls as the cap is relaxed. Red line = your current cap.'}</div>`}
+let last=null;
+function update(){if(typeof Solver==='undefined')return;const S=state(),a=g('alpha'),di=+$('df').value,loss=g('dl'),T=S.D.reduce((x,y)=>x+y,0),b=bench(S),r=solve(S,a,di,loss);last=r;
+const ml=S.D.reduce((s,d,j)=>s+d*Math.min(...S.late[j]),0)/T;$('av').textContent=pc(a)+' (service '+pc(1-a)+')';$('dv').textContent=loss;
+$('minlate').innerHTML='Lowest late fraction any plan can reach: <b>'+pc(ml)+'</b>. Caps below this are infeasible.';
+$('kpi').innerHTML=r.ok?`<div><span>Status</span><b class="ok">Optimal</b></div><div><span>Total cost</span><b>${$f(r.tot)}</b></div><div><span>Saving vs benchmark</span><b>${pc((b.tot-r.tot)/b.tot)}</b></div><div><span>Late fraction</span><b>${pc(r.late)}</b></div><div><span>Facilities open</span><b>${r.open.length} of ${S.fac.length}</b></div>`:`<div><span>Status</span><b class="bad">Infeasible</b></div><div style="grid-column:span 4"><span>No plan meets demand, capacity and a late cap of ${pc(a)}.</span>Raise the cap to at least <b>${pc(ml)}</b> or add capacity.</div>`;
+$('net').innerHTML=net(S,r);
+const mm=K.map((k,q)=>r.ok?r.al.filter(x=>x.q==q).reduce((s,x)=>s+x.u,0)/T:0);$('mix').innerHTML=r.ok?`<div class="bar">${mm.map((v,q)=>`<i style="width:${v*100}%;background:${COL[q]}"></i>`).join('')}</div>`+K.map((k,q)=>`<span style="color:${COL[q]}">■</span> ${k} ${pc(mm[q])}`).join('<br>'):'<span class="note">–</span>';
+$('swp').innerHTML=sweep(S,a,di,loss,ml);
+$('alloc').innerHTML=r.ok?'<table><tr><th>Facility</th><th>Market</th><th>Mode</th><th>Units</th><th>Unit cost</th><th>Late</th></tr>'+r.al.map(x=>`<tr><td>${x.f}</td><td>${x.m}</td><td>${x.k}</td><td>${f0(x.u)}</td><td>$${x.c.toFixed(2)}</td><td>${pc(x.l)}</td></tr>`).join('')+'</table>':'';
+const dd=di>=0?di:2,L=[['Current settings',a,di,loss],['Service 80% (late ≤ 20%)',.2,-1,0],['Service 85%',.15,-1,0],['Service 90%',.1,-1,0],['Service 95%',.05,-1,0],[`Disruption: ${S.fac[dd].n} −${loss}%, cap ${pc(a)}`,a,dd,loss]];
+$('scen').innerHTML='<table><tr><th>Scenario</th><th>Max late</th><th>Status</th><th>Total cost</th><th>vs benchmark</th><th>Open facilities</th></tr>'+L.map(s=>{const q=solve(S,s[1],s[2],s[3]);return q.ok?`<tr><td>${s[0]}</td><td>${pc(s[1])}</td><td class="ok">Optimal</td><td>${$f(q.tot)}</td><td>${pc((q.tot-b.tot)/b.tot)}</td><td>${q.open.map(i=>S.fac[i].n).join(', ')}</td></tr>`:`<tr><td>${s[0]}</td><td>${pc(s[1])}</td><td class="bad">Infeasible</td><td>–</td><td>–</td><td>–</td></tr>`}).join('')+'</table>'}
+let tm;const upd=()=>{clearTimeout(tm);tm=setTimeout(update,120)};document.addEventListener('input',e=>{if(e.target.type!=='file')upd()});
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{$('alpha').min=Math.min(.3,+b.dataset.a);setV('alpha',b.dataset.a);update()});
+function apply(D,L){D.forEach((v,j)=>setV('D'+j,Math.round(v)));L.forEach((r,j)=>r.forEach((v,q)=>setV(`L${j}_${q}`,(+v).toFixed(4))))}
+$('xl').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('dst').textContent='Reading file…';try{const wb=XLSX.read(await f.arrayBuffer());let rows=[];for(const nm of wb.SheetNames){const r=XLSX.utils.sheet_to_json(wb.Sheets[nm]);if(r.length&&('Market' in r[0])&&('Shipping Mode' in r[0])){rows=r;break}}
+if(!rows.length)throw 0;const d=M.map(()=>0),n=M.map(()=>K.map(()=>0)),l=M.map(()=>K.map(()=>0));
+rows.forEach(r=>{const j=M.indexOf(r['Market']),q=K.indexOf(r['Shipping Mode']);if(j<0||q<0)return;d[j]+=+r['Total Quantity']||0;n[j][q]++;l[j][q]+=+r['Late Flag']||0});
+apply(d,l.map((r,j)=>r.map((v,q)=>n[j][q]?v/n[j][q]:0)));const sp=n.flat().some(c=>c<30);
+$('dst').innerHTML='Loaded '+rows.length.toLocaleString('en-US')+' orders; demand and late fractions updated. '+(sp?'<span class="bad">Some market-mode groups have under 30 orders: combine them.</span>':'Every market-mode group has at least 30 orders.');update()}catch(x){$('dst').innerHTML='<span class="bad">Could not read this file (needs Market, Shipping Mode, Total Quantity, Late Flag).</span>'}};
+$('sv').onclick=()=>{const o={v:1,alpha:g('alpha'),dl:g('dl'),df:$('df').value,...state()},a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o,null,1)],{type:'application/json'}));a.download='supply-chain-model.json';a.click()};
+$('ld').onchange=async e=>{try{const o=JSON.parse(await e.target.files[0].text());apply(o.D,o.late);o.base.forEach((v,q)=>setV('B'+q,v));o.fac.forEach((f,i)=>{setV('C'+i,f.cap);setV('F'+i,f.fix);setV('H'+i,f.h);f.dist.forEach((v,j)=>setV(`X${i}_${j}`,v))});setV('alpha',o.alpha);setV('dl',o.dl);$('df').value=o.df;$('mst').textContent=' Model loaded.';update()}catch(x){$('mst').textContent=' Could not read that file.'}};
+$('csv').onclick=()=>{if(!last||!last.ok)return;const t=['Facility,Market,Mode,Units,UnitCost,LateFraction',...last.al.map(x=>[x.f,x.m,x.k,Math.round(x.u),x.c.toFixed(2),x.l].join(','))].join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv'}));a.download='allocation.csv';a.click()};
+$('reset').onclick=()=>{render();update()};
+render();if(typeof Solver==='undefined')$('minlate').innerHTML='<b class="bad">Solver library failed to load. Check your connection and reload.</b>';else update();
+</script></body></html>
